@@ -1,5 +1,5 @@
 ---
-description: Sign in to Codzee (opens the browser, like the VS Code extension)
+description: Sign in to Codzee (opens the browser)
 ---
 
 1. Call the Codzee `sign_in` tool. It opens the Codzee sign-in page in the browser.

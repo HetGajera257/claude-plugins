@@ -1,4 +1,4 @@
-// Addresses and sign-in settings, the same as the Codzee VS Code extension.
+// Codzee addresses and sign-in settings for Claude Code.
 const DEFAULT_API = "https://api.codzee.io";
 const DEFAULT_WEB = "https://www.codzee.io";
 

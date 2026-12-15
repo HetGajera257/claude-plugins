@@ -1,5 +1,5 @@
 // Codzee MCP server for Claude Code.
-// Signs in like the VS Code extension (browser + one-time code -> personal editor token)
+// Signs in through the browser (one-time code -> personal editor token)
 // and runs editor reviews, which are limited per developer per month.
 import os from "node:os";
 import crypto from "node:crypto";

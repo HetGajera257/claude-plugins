@@ -1,5 +1,5 @@
-// Collects local changes for review exactly as the Codzee VS Code extension does:
-// same scopes, same secret-file filter, same size limits, same request body.
+// Collects local git changes for a Codzee editor review: the chosen scope, with
+// secret-looking files, binaries and symlinks left out, within Codzee's size limits.
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";

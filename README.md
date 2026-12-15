@@ -1,7 +1,7 @@
 # Codzee for Claude Code
 
-Review your changes with [Codzee](https://www.codzee.io) from Claude Code, the same way the
-Codzee VS Code extension does: sign in once in the browser, then review before you push.
+Review your changes with [Codzee](https://www.codzee.io) from Claude Code: sign in once in
+the browser, then review before you push.
 
 ## Install
 
@@ -48,7 +48,7 @@ The plugin saves them:
 
 ## What is sent
 
-The same as the VS Code extension: the diff of the chosen changes, the full contents of the
+The diff of the chosen changes, the full contents of the
 changed files (including new files git doesn't track yet), and the repository's remote address
 with any password or token removed. Files that look like they hold secrets (`.env`, `*.pem`,
 `id_rsa`, `.npmrc`, …), binary files and symlinks are never sent.

@@ -21597,20 +21597,22 @@ var SEVERITIES = /* @__PURE__ */ new Set(["critical", "major", "minor"]);
 var isStr = (v) => typeof v === "string";
 var isNum = (v) => typeof v === "number" && Number.isFinite(v);
 var isLine = (v) => typeof v === "number" && Number.isInteger(v) && v >= 1;
-function forClaudeCode(msg) {
-  return msg.replace(/\bSign in (?:again )?(?:from|in) VS Code\b\.?/gi, "Run /codzee:login to sign in again.").replace(/\b(?:from|in) VS Code\b/gi, "in Claude Code");
-}
-function errorMessage(status, body) {
-  if (status === 401) return NOT_SIGNED_IN;
-  const msg = body && typeof body === "object" ? body.message : void 0;
-  if (isStr(msg) && msg.trim()) return forClaudeCode(msg.trim()).slice(0, 500);
-  if (status === 0) return UNREACHABLE;
-  if (status === 413) return "These changes are too large to send for review. Review fewer files at a time.";
-  if (status === 429) return "Too many requests. Wait a minute and try again.";
+var OWN = {
+  0: UNREACHABLE,
+  401: NOT_SIGNED_IN,
+  413: "These changes are too large to send for review. Review fewer files at a time."
+};
+var NAMES_OTHER_APP = /\b(?:VS ?Code|vscode|extension)\b/i;
+function errorMessage(status, body, own = {}) {
+  if (own[status]) return own[status];
+  if (OWN[status]) return OWN[status];
   if (status >= 500) return "Codzee is not available right now. Try again in a few minutes.";
+  const msg = body && typeof body === "object" ? body.message : void 0;
+  if (isStr(msg) && msg.trim() && !NAMES_OTHER_APP.test(msg)) return msg.trim().slice(0, 500);
+  if (status === 429) return "Too many requests. Wait a minute and try again.";
   return `Codzee answered with an error (${status}). Try again, or update the plugin.`;
 }
-async function call(path3, { method = "GET", body, token } = {}, parse3) {
+async function call(path3, { method = "GET", body, token, messages } = {}, parse3) {
   const headers = { Accept: "application/json", "User-Agent": `codzee-claude-plugin/${VERSION}` };
   if (body !== void 0) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -21632,7 +21634,7 @@ async function call(path3, { method = "GET", body, token } = {}, parse3) {
   } catch {
     data = null;
   }
-  if (!res.ok) return { ok: false, status: res.status, message: errorMessage(res.status, data) };
+  if (!res.ok) return { ok: false, status: res.status, message: errorMessage(res.status, data, messages) };
   const value = parse3(data);
   return value === null ? { ok: false, status: res.status, message: UNEXPECTED } : { ok: true, value };
 }
@@ -21673,7 +21675,15 @@ function parseReview(d) {
 var api = {
   exchange: (code, deviceName) => call(
     "/api/editor/exchange",
-    { method: "POST", body: { code, deviceName } },
+    {
+      method: "POST",
+      body: { code, deviceName },
+      messages: {
+        400: "That sign-in code is invalid or has expired. Codes work once, for 10 minutes. Run /codzee:login to get a new one.",
+        404: "That sign-in code is invalid or has expired. Run /codzee:login to get a new one.",
+        410: "That sign-in code has expired. Run /codzee:login to get a new one."
+      }
+    },
     (d) => isStr(d?.token) && /^czed_[A-Za-z0-9_-]{40,60}$/.test(d.token) ? { token: d.token } : null
   ),
   me: (token) => call("/api/editor/me", { token }, parseMe),
