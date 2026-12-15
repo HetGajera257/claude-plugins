@@ -408,11 +408,14 @@ var SEVERITIES = /* @__PURE__ */ new Set(["critical", "major", "minor"]);
 var isStr = (v) => typeof v === "string";
 var isNum = (v) => typeof v === "number" && Number.isFinite(v);
 var isLine = (v) => typeof v === "number" && Number.isInteger(v) && v >= 1;
+function forClaudeCode(msg) {
+  return msg.replace(/\bSign in (?:again )?(?:from|in) VS Code\b\.?/gi, "Run /codzee:login to sign in again.").replace(/\b(?:from|in) VS Code\b/gi, "in Claude Code");
+}
 function errorMessage(status, body) {
-  const msg = body && typeof body === "object" ? body.message : void 0;
-  if (isStr(msg) && msg.trim()) return msg.trim().slice(0, 500);
-  if (status === 0) return UNREACHABLE;
   if (status === 401) return NOT_SIGNED_IN;
+  const msg = body && typeof body === "object" ? body.message : void 0;
+  if (isStr(msg) && msg.trim()) return forClaudeCode(msg.trim()).slice(0, 500);
+  if (status === 0) return UNREACHABLE;
   if (status === 413) return "These changes are too large to send for review. Review fewer files at a time.";
   if (status === 429) return "Too many requests. Wait a minute and try again.";
   if (status >= 500) return "Codzee is not available right now. Try again in a few minutes.";
