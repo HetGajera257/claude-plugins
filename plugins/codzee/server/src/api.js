@@ -21,12 +21,26 @@ const OWN = {
 };
 const NAMES_OTHER_APP = /\b(?:VS ?Code|vscode|extension)\b/i;
 
+const CODE_EXPIRED =
+  "That sign-in code is invalid or has expired. Codes work once, for 10 minutes. Run /codzee:login to get a new one.";
+// Server messages that only say the code itself is bad: replaced by CODE_EXPIRED.
+const ABOUT_THE_CODE = /expired|invalid|not valid|already used|used already|unknown code|link/i;
+
+// `own` holds this call's messages by status. An entry is either a string (always used)
+// or { text, unless }: Codzee's own message is shown instead when it has one that doesn't
+// match `unless` (so a specific reason, such as "your workspace doesn't allow editor
+// sign-ins", isn't hidden behind a generic one).
 function errorMessage(status, body, own = {}) {
-  if (own[status]) return own[status];
+  const msg = body && typeof body === "object" && isStr(body.message) ? body.message.trim() : "";
+  const usable = msg !== "" && !NAMES_OTHER_APP.test(msg);
+  const entry = own[status];
+  if (typeof entry === "string") return entry;
+  if (entry && typeof entry === "object") {
+    return usable && !entry.unless.test(msg) ? msg.slice(0, 500) : entry.text;
+  }
   if (OWN[status]) return OWN[status];
   if (status >= 500) return "Codzee is not available right now. Try again in a few minutes.";
-  const msg = body && typeof body === "object" ? body.message : undefined;
-  if (isStr(msg) && msg.trim() && !NAMES_OTHER_APP.test(msg)) return msg.trim().slice(0, 500);
+  if (usable) return msg.slice(0, 500);
   if (status === 429) return "Too many requests. Wait a minute and try again.";
   return `Codzee answered with an error (${status}). Try again, or update the plugin.`;
 }
@@ -103,9 +117,9 @@ export const api = {
         method: "POST",
         body: { code, deviceName },
         messages: {
-          400: "That sign-in code is invalid or has expired. Codes work once, for 10 minutes. Run /codzee:login to get a new one.",
-          404: "That sign-in code is invalid or has expired. Run /codzee:login to get a new one.",
-          410: "That sign-in code has expired. Run /codzee:login to get a new one.",
+          400: { text: CODE_EXPIRED, unless: ABOUT_THE_CODE },
+          404: { text: CODE_EXPIRED, unless: ABOUT_THE_CODE },
+          410: CODE_EXPIRED,
         },
       },
       (d) =>

@@ -24,7 +24,7 @@ sign-in code and paste it into Claude Code. The code works once, for 10 minutes.
 | `/codzee:status` | Account, editor reviews left this month, settings | No |
 | `/codzee:review [all\|committed\|uncommitted]` | Review your changes (default `all`) | **Yes, 1** |
 | `/codzee:fix [review-id] [critical\|major\|minor]` | Fix the findings of the latest (or a given) review | No |
-| `/codzee:settings [auto-review\|review-on-finish] [on\|off]` | Turn the automatic options on or off | No |
+| `/codzee:settings [auto-review\|review-on-finish] [on\|off] [everywhere]` | Turn the automatic options on or off, for this repo or all | No |
 
 Every review result ends with how many reviews are left, for example
 *"14 of 20 editor reviews left this month, resets 1 January"*.
@@ -40,11 +40,16 @@ The plugin saves them:
 
 ## Automatic options (both off by default)
 
-- **Automatic reviews** (`/codzee:settings auto-review on`): when you ask Claude to review your
-  code, it may start a Codzee review itself, once per task, after the changes are done.
-- **Review on finish** (`/codzee:settings review-on-finish on`): when a task that changed code
-  finishes, Codzee reviews the uncommitted changes **once**. Never after each edit, and not at all
-  for tasks that changed no code. Claude shows the critical and major findings and asks before fixing.
+Each can be turned on for one repository, or for all of them with `everywhere`
+(a repository's own setting wins):
+
+- **Automatic reviews** (`/codzee:settings auto-review on [everywhere]`): when you ask Claude to
+  review your code, it may start a Codzee review itself, once per task, after the changes are done.
+- **Review on finish** (`/codzee:settings review-on-finish on [everywhere]`): when a task in which
+  Claude changed code finishes, Codzee reviews those changes **once**, including any commits Claude
+  made during the task. Never after each edit, never for changes only you made, never twice for the
+  same changes. The findings are shown to you with the reviews left; you decide whether to run
+  `/codzee:fix`. If the review takes more than about 2 minutes, you get its ID to check later.
 
 ## What is sent
 

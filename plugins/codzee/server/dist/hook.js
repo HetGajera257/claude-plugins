@@ -35,12 +35,32 @@ function getToken() {
   }
 }
 var settingsFile = () => path.join(HOME, "settings.json");
-function getSettings() {
+var OPTIONS = ["autoReview", "reviewOnFinish"];
+function readSettings() {
   const s = readJSON(settingsFile(), {});
-  return {
-    autoReview: s.autoReview === true,
-    reviewOnFinish: s.reviewOnFinish === true
-  };
+  const all = {};
+  for (const o of OPTIONS) if (typeof s[o] === "boolean") all[o] = s[o];
+  const repos = s.repos && typeof s.repos === "object" ? s.repos : {};
+  return { all, repos };
+}
+function getSettings(root = null) {
+  const { all, repos } = readSettings();
+  const own = root && repos[root] || {};
+  const out = {};
+  const source = {};
+  for (const o of OPTIONS) {
+    if (typeof own[o] === "boolean") {
+      out[o] = own[o];
+      source[o] = "this repository";
+    } else if (typeof all[o] === "boolean") {
+      out[o] = all[o];
+      source[o] = "all repositories";
+    } else {
+      out[o] = false;
+      source[o] = "default";
+    }
+  }
+  return { ...out, source };
 }
 var reviewFile = (root) => path.join(HOME, "reviews", `${key(root)}.json`);
 function getLastReview(root) {
@@ -50,11 +70,11 @@ function saveLastReview(root, record2) {
   writeJSON(reviewFile(root), { ...record2, root, savedAt: (/* @__PURE__ */ new Date()).toISOString() });
 }
 var turnFile = (sessionId) => path.join(HOME, "sessions", `${key(String(sessionId || "default"))}.json`);
-function getTurnStart(sessionId) {
+function getTurn(sessionId) {
   return readJSON(turnFile(sessionId), null);
 }
-function saveTurnStart(sessionId, root, fingerprint2) {
-  writeJSON(turnFile(sessionId), { root, fingerprint: fingerprint2, at: Date.now() });
+function saveTurn(sessionId, state) {
+  writeJSON(turnFile(sessionId), { ...state, at: Date.now() });
 }
 
 // src/changes.js
@@ -371,7 +391,8 @@ async function fingerprint(dir) {
     } catch {
     }
   }
-  return { root: repo.root, fingerprint: h.digest("hex") };
+  const headSha = head.code === 0 ? text(head).trim() : null;
+  return { root: repo.root, head: headSha, fingerprint: h.digest("hex") };
 }
 
 // src/review.js
@@ -398,7 +419,7 @@ function safeOrigin(value, fallback) {
 var API_URL = safeOrigin(process.env.CODZEE_API_URL, DEFAULT_API);
 var WEB_URL = safeOrigin(process.env.CODZEE_WEB_URL, DEFAULT_WEB);
 var SIGNIN_SCHEME = /^[a-z][a-z0-9+.-]{0,40}$/.test(process.env.CODZEE_SIGNIN_SCHEME ?? "") ? process.env.CODZEE_SIGNIN_SCHEME : "claude-code";
-var VERSION = "1.0.1";
+var VERSION = "1.0.2";
 
 // src/api.js
 var NOT_SIGNED_IN = "Not signed in to Codzee. Run /codzee:login to sign in.";
@@ -414,12 +435,19 @@ var OWN = {
   413: "These changes are too large to send for review. Review fewer files at a time."
 };
 var NAMES_OTHER_APP = /\b(?:VS ?Code|vscode|extension)\b/i;
+var CODE_EXPIRED = "That sign-in code is invalid or has expired. Codes work once, for 10 minutes. Run /codzee:login to get a new one.";
+var ABOUT_THE_CODE = /expired|invalid|not valid|already used|used already|unknown code|link/i;
 function errorMessage(status, body, own = {}) {
-  if (own[status]) return own[status];
+  const msg = body && typeof body === "object" && isStr(body.message) ? body.message.trim() : "";
+  const usable = msg !== "" && !NAMES_OTHER_APP.test(msg);
+  const entry = own[status];
+  if (typeof entry === "string") return entry;
+  if (entry && typeof entry === "object") {
+    return usable && !entry.unless.test(msg) ? msg.slice(0, 500) : entry.text;
+  }
   if (OWN[status]) return OWN[status];
   if (status >= 500) return "Codzee is not available right now. Try again in a few minutes.";
-  const msg = body && typeof body === "object" ? body.message : void 0;
-  if (isStr(msg) && msg.trim() && !NAMES_OTHER_APP.test(msg)) return msg.trim().slice(0, 500);
+  if (usable) return msg.slice(0, 500);
   if (status === 429) return "Too many requests. Wait a minute and try again.";
   return `Codzee answered with an error (${status}). Try again, or update the plugin.`;
 }
@@ -490,9 +518,9 @@ var api = {
       method: "POST",
       body: { code, deviceName },
       messages: {
-        400: "That sign-in code is invalid or has expired. Codes work once, for 10 minutes. Run /codzee:login to get a new one.",
-        404: "That sign-in code is invalid or has expired. Run /codzee:login to get a new one.",
-        410: "That sign-in code has expired. Run /codzee:login to get a new one."
+        400: { text: CODE_EXPIRED, unless: ABOUT_THE_CODE },
+        404: { text: CODE_EXPIRED, unless: ABOUT_THE_CODE },
+        410: CODE_EXPIRED
       }
     },
     (d) => isStr(d?.token) && /^czed_[A-Za-z0-9_-]{40,60}$/.test(d.token) ? { token: d.token } : null
@@ -612,8 +640,9 @@ function findingLine(f) {
 }
 
 // src/hook.js
-var HOOK_WAIT_MS = 9 * 6e4;
+var WAIT_MS = Math.min(Number(process.env.CODZEE_FINISH_WAIT_MS) || 12e4, 17e4);
 var MAX_LISTED = 15;
+var EDIT_TOOLS = /* @__PURE__ */ new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 async function readStdin() {
   let data = "";
   for await (const chunk of process.stdin) data += chunk;
@@ -627,25 +656,41 @@ var say = (obj) => new Promise((resolve) => process.stdout.write(JSON.stringify(
 async function main() {
   const event = process.argv[2];
   const input = await readStdin();
-  if (!getSettings().reviewOnFinish || !getToken()) return;
+  if (!getToken()) return;
   const cwd = input.cwd || process.cwd();
-  let snap;
+  let root;
   try {
-    snap = await fingerprint(cwd);
+    root = (await openRepo(cwd)).root;
   } catch {
     return;
   }
+  if (!getSettings(root).reviewOnFinish) return;
+  const session = input.session_id;
   if (event === "prompt") {
-    saveTurnStart(input.session_id, snap.root, snap.fingerprint);
+    const snap2 = await fingerprint(cwd);
+    saveTurn(session, { root: snap2.root, fingerprint: snap2.fingerprint, head: snap2.head, edited: false, ranBash: false });
+    return;
+  }
+  const turn = getTurn(session);
+  if (!turn || turn.root !== root) return;
+  if (event === "tool") {
+    const name = input.tool_name;
+    if (EDIT_TOOLS.has(name)) turn.edited = true;
+    else if (name === "Bash") turn.ranBash = true;
+    else return;
+    saveTurn(session, turn);
     return;
   }
   if (event !== "stop" || input.stop_hook_active) return;
-  const start = getTurnStart(input.session_id);
-  if (!start || start.root !== snap.root || start.fingerprint === snap.fingerprint) return;
-  saveTurnStart(input.session_id, snap.root, snap.fingerprint);
+  if (!turn.edited && !turn.ranBash) return;
+  const snap = await fingerprint(cwd);
+  if (snap.fingerprint === turn.fingerprint) return;
+  saveTurn(session, { ...turn, fingerprint: snap.fingerprint, head: snap.head, edited: false, ranBash: false });
+  const committedDuringTask = turn.head && snap.head && turn.head !== snap.head;
+  const scope = committedDuringTask ? "all" : "uncommitted";
   let result;
   try {
-    result = await runReview({ dir: cwd, scope: "uncommitted", maxWaitMs: HOOK_WAIT_MS });
+    result = await runReview({ dir: cwd, scope, maxWaitMs: WAIT_MS });
   } catch (err) {
     const msg = String(err?.message ?? err);
     if (msg.startsWith(NOTHING) || msg === "No uncommitted changes") return;
@@ -653,22 +698,24 @@ async function main() {
     return;
   }
   const { review, usageText, cached } = result;
-  const left = usageText ? ` \xB7 ${usageText}` : "";
   if (cached) return;
+  const left = usageText ? `
+${usageText}.` : "";
+  const what = committedDuringTask ? "this task's changes and commits" : "this task's changes";
   if (review.status === "running") {
-    await say({ systemMessage: `Codzee is still reviewing this task's changes (review ${review.id}). Run /codzee:fix ${review.id} later to see and fix the findings${left}.` });
+    await say({
+      systemMessage: `Codzee is still reviewing ${what} (review ${review.id}). Run /codzee:fix ${review.id} in a minute to see the findings.${left}`
+    });
     return;
   }
   if (review.status === "failed") {
-    await say({ systemMessage: `Codzee review failed: ${review.message ?? "unknown error"}. A failed review is not counted${left}.` });
+    await say({ systemMessage: `Codzee review failed: ${review.message ?? "unknown error"}. A failed review is not counted.${left}` });
     return;
   }
   const findings = sortFindings(review.findings);
   const c = countBySeverity(findings);
-  const reviewsLeft = usageText ? `
-${usageText}.` : "";
   if (findings.length === 0) {
-    await say({ systemMessage: `Codzee reviewed this task's changes: no issues found.${reviewsLeft}` });
+    await say({ systemMessage: `Codzee reviewed ${what}: no issues found.${left}` });
     return;
   }
   const listed = findings.slice(0, MAX_LISTED).map(findingLine).join("\n");
@@ -676,9 +723,9 @@ ${usageText}.` : "";
 \u2026and ${findings.length - MAX_LISTED} more.` : "";
   const fixHint = c.critical + c.major > 0 ? `Run /codzee:fix ${review.id} to fix the critical and major ones.` : `Run /codzee:fix ${review.id} minor to fix them.`;
   await say({
-    systemMessage: `Codzee reviewed this task's changes (review ${review.id}): ${c.critical} critical, ${c.major} major, ${c.minor} minor
+    systemMessage: `Codzee reviewed ${what} (review ${review.id}): ${c.critical} critical, ${c.major} major, ${c.minor} minor
 ${listed}${more}
-${fixHint}${reviewsLeft}`
+${fixHint}${left}`
   });
 }
 main().catch(() => {

@@ -21587,7 +21587,7 @@ var API_URL = safeOrigin(process.env.CODZEE_API_URL, DEFAULT_API);
 var WEB_URL = safeOrigin(process.env.CODZEE_WEB_URL, DEFAULT_WEB);
 var SIGNIN_SCHEME = /^[a-z][a-z0-9+.-]{0,40}$/.test(process.env.CODZEE_SIGNIN_SCHEME ?? "") ? process.env.CODZEE_SIGNIN_SCHEME : "claude-code";
 var CLIENT_NAME = "Claude Code";
-var VERSION = "1.0.1";
+var VERSION = "1.0.2";
 
 // src/api.js
 var NOT_SIGNED_IN = "Not signed in to Codzee. Run /codzee:login to sign in.";
@@ -21603,12 +21603,19 @@ var OWN = {
   413: "These changes are too large to send for review. Review fewer files at a time."
 };
 var NAMES_OTHER_APP = /\b(?:VS ?Code|vscode|extension)\b/i;
+var CODE_EXPIRED = "That sign-in code is invalid or has expired. Codes work once, for 10 minutes. Run /codzee:login to get a new one.";
+var ABOUT_THE_CODE = /expired|invalid|not valid|already used|used already|unknown code|link/i;
 function errorMessage(status, body, own = {}) {
-  if (own[status]) return own[status];
+  const msg = body && typeof body === "object" && isStr(body.message) ? body.message.trim() : "";
+  const usable = msg !== "" && !NAMES_OTHER_APP.test(msg);
+  const entry = own[status];
+  if (typeof entry === "string") return entry;
+  if (entry && typeof entry === "object") {
+    return usable && !entry.unless.test(msg) ? msg.slice(0, 500) : entry.text;
+  }
   if (OWN[status]) return OWN[status];
   if (status >= 500) return "Codzee is not available right now. Try again in a few minutes.";
-  const msg = body && typeof body === "object" ? body.message : void 0;
-  if (isStr(msg) && msg.trim() && !NAMES_OTHER_APP.test(msg)) return msg.trim().slice(0, 500);
+  if (usable) return msg.slice(0, 500);
   if (status === 429) return "Too many requests. Wait a minute and try again.";
   return `Codzee answered with an error (${status}). Try again, or update the plugin.`;
 }
@@ -21679,9 +21686,9 @@ var api = {
       method: "POST",
       body: { code, deviceName },
       messages: {
-        400: "That sign-in code is invalid or has expired. Codes work once, for 10 minutes. Run /codzee:login to get a new one.",
-        404: "That sign-in code is invalid or has expired. Run /codzee:login to get a new one.",
-        410: "That sign-in code has expired. Run /codzee:login to get a new one."
+        400: { text: CODE_EXPIRED, unless: ABOUT_THE_CODE },
+        404: { text: CODE_EXPIRED, unless: ABOUT_THE_CODE },
+        410: CODE_EXPIRED
       }
     },
     (d) => isStr(d?.token) && /^czed_[A-Za-z0-9_-]{40,60}$/.test(d.token) ? { token: d.token } : null
@@ -22008,7 +22015,6 @@ import path2 from "node:path";
 import crypto from "node:crypto";
 var HOME = process.env.CODZEE_HOME || path2.join(os.homedir(), ".codzee", "claude-code");
 var TOKEN_RE = /^czed_[A-Za-z0-9_-]{40,60}$/;
-var DEFAULT_SETTINGS = { autoReview: false, reviewOnFinish: false };
 function ensureDir(dir) {
   fs2.mkdirSync(dir, { recursive: true, mode: 448 });
 }
@@ -22044,19 +22050,40 @@ function clearToken() {
   fs2.rmSync(tokenFile(), { force: true });
 }
 var settingsFile = () => path2.join(HOME, "settings.json");
-function getSettings() {
+var OPTIONS = ["autoReview", "reviewOnFinish"];
+function readSettings() {
   const s = readJSON(settingsFile(), {});
-  return {
-    autoReview: s.autoReview === true,
-    reviewOnFinish: s.reviewOnFinish === true
-  };
+  const all = {};
+  for (const o of OPTIONS) if (typeof s[o] === "boolean") all[o] = s[o];
+  const repos = s.repos && typeof s.repos === "object" ? s.repos : {};
+  return { all, repos };
 }
-function updateSettings(patch) {
-  const next = { ...DEFAULT_SETTINGS, ...getSettings() };
-  if (typeof patch.autoReview === "boolean") next.autoReview = patch.autoReview;
-  if (typeof patch.reviewOnFinish === "boolean") next.reviewOnFinish = patch.reviewOnFinish;
-  writeJSON(settingsFile(), next);
-  return next;
+function getSettings(root = null) {
+  const { all, repos } = readSettings();
+  const own = root && repos[root] || {};
+  const out = {};
+  const source = {};
+  for (const o of OPTIONS) {
+    if (typeof own[o] === "boolean") {
+      out[o] = own[o];
+      source[o] = "this repository";
+    } else if (typeof all[o] === "boolean") {
+      out[o] = all[o];
+      source[o] = "all repositories";
+    } else {
+      out[o] = false;
+      source[o] = "default";
+    }
+  }
+  return { ...out, source };
+}
+function updateSettings(patch, root = null) {
+  const { all, repos } = readSettings();
+  const target = root ? { ...repos[root] || {} } : all;
+  for (const o of OPTIONS) if (typeof patch[o] === "boolean") target[o] = patch[o];
+  if (root) repos[root] = target;
+  writeJSON(settingsFile(), { ...all, repos });
+  return getSettings(root);
 }
 var reviewFile = (root) => path2.join(HOME, "reviews", `${key(root)}.json`);
 function getLastReview(root) {
@@ -22274,16 +22301,33 @@ server.registerTool(
     return { signed_out: true, note };
   })
 );
+var PATH_ARG = external_exports.string().optional().describe("Absolute path inside the repository; defaults to the current working directory");
+async function repoRoot(path3) {
+  try {
+    return (await openRepo(path3 || process.cwd())).root;
+  } catch {
+    return null;
+  }
+}
+function describeSettings(settings, root) {
+  return {
+    repository: root ?? "(not in a git repository: showing the settings for all repositories)",
+    autoReview: settings.autoReview,
+    reviewOnFinish: settings.reviewOnFinish,
+    set_for: settings.source
+  };
+}
 server.registerTool(
   "status",
   {
     title: "Codzee status",
-    description: "Show the Codzee account, how many editor reviews are left this month, and the plugin settings. Does not use a review.",
-    inputSchema: {}
+    description: "Show the Codzee account, how many editor reviews are left this month, and the plugin settings for this repository. Does not use a review.",
+    inputSchema: { path: PATH_ARG }
   },
-  handle(async () => {
+  handle(async ({ path: path3 }) => {
     const token = getToken();
-    const settings = getSettings();
+    const root = await repoRoot(path3);
+    const settings = describeSettings(getSettings(root), root);
     if (!token) return { signed_in: false, next_step: "Run /codzee:login to sign in.", settings };
     const me = await getUsage(token);
     return {
@@ -22303,25 +22347,39 @@ server.registerTool(
   "get_settings",
   {
     title: "Get Codzee settings",
-    description: "Read the plugin settings: autoReview (Claude may start a Codzee review by itself) and reviewOnFinish (review once when a task that changed code finishes). Both are off by default.",
-    inputSchema: {}
+    description: "Read the plugin settings for this repository: autoReview (Claude may start a Codzee review by itself) and reviewOnFinish (review once when a task in which Claude changed code finishes). Both are off by default. set_for says whether each value comes from this repository, all repositories, or the default.",
+    inputSchema: { path: PATH_ARG }
   },
-  handle(async () => getSettings())
+  handle(async ({ path: path3 }) => {
+    const root = await repoRoot(path3);
+    return describeSettings(getSettings(root), root);
+  })
 );
 server.registerTool(
   "update_settings",
   {
     title: "Change Codzee settings",
-    description: "Turn autoReview and/or reviewOnFinish on or off. Only call this when the user asks to change a setting.",
+    description: "Turn autoReview and/or reviewOnFinish on or off, for this repository (default) or, with everywhere: true, for all repositories. A repository's own setting wins over the all-repositories one. Only call this when the user asks to change a setting.",
     inputSchema: {
       autoReview: external_exports.boolean().optional(),
-      reviewOnFinish: external_exports.boolean().optional()
+      reviewOnFinish: external_exports.boolean().optional(),
+      everywhere: external_exports.boolean().default(false).describe("true = all repositories; false = only this repository"),
+      path: PATH_ARG
     }
   },
-  handle(async (patch) => ({
-    settings: updateSettings(patch),
-    note: "Each review uses one of the developer's monthly editor reviews (5 on Free, 20 on Team)."
-  }))
+  handle(async ({ autoReview, reviewOnFinish, everywhere = false, path: path3 }) => {
+    const root = everywhere ? null : await repoRoot(path3);
+    if (!everywhere && !root) {
+      throw new ReviewError("This folder isn't inside a git repository. Use everywhere: true to change the setting for all repositories.");
+    }
+    const updated = updateSettings({ autoReview, reviewOnFinish }, root);
+    const here = await repoRoot(path3);
+    return {
+      changed_for: everywhere ? "all repositories" : root,
+      settings: describeSettings(here ? getSettings(here) : updated, here),
+      note: "Each review uses one of the developer's monthly editor reviews (5 on Free, 20 on Team)."
+    };
+  })
 );
 server.registerTool(
   "review_changes",
@@ -22335,9 +22393,9 @@ server.registerTool(
     }
   },
   handle(async ({ path: path3, scope = "all", trigger = "auto" }) => {
-    if (trigger === "auto" && !getSettings().autoReview) {
+    if (trigger === "auto" && !getSettings(await repoRoot(path3)).autoReview) {
       throw new ReviewError(
-        "Automatic Codzee reviews are off, to save the monthly review limit. Don't start a Codzee review now. Tell the user they can run /codzee:review, or turn automatic reviews on with /codzee:settings auto-review on."
+        "Automatic Codzee reviews are off, to save the monthly review limit. Don't start a Codzee review now. Tell the user they can run /codzee:review, or turn automatic reviews on for this repository with /codzee:settings auto-review on."
       );
     }
     const result = await runReview({ dir: path3 || process.cwd(), scope, maxWaitMs: TOOL_WAIT_MS });

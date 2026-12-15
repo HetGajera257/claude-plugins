@@ -162,16 +162,40 @@ server.registerTool(
 );
 
 // Status and settings --------------------------------------------------------
+const PATH_ARG = z
+  .string()
+  .optional()
+  .describe("Absolute path inside the repository; defaults to the current working directory");
+
+// The repository root for a path, or null when it isn't inside a git repository.
+async function repoRoot(path) {
+  try {
+    return (await openRepo(path || process.cwd())).root;
+  } catch {
+    return null;
+  }
+}
+
+function describeSettings(settings, root) {
+  return {
+    repository: root ?? "(not in a git repository: showing the settings for all repositories)",
+    autoReview: settings.autoReview,
+    reviewOnFinish: settings.reviewOnFinish,
+    set_for: settings.source,
+  };
+}
+
 server.registerTool(
   "status",
   {
     title: "Codzee status",
-    description: "Show the Codzee account, how many editor reviews are left this month, and the plugin settings. Does not use a review.",
-    inputSchema: {},
+    description: "Show the Codzee account, how many editor reviews are left this month, and the plugin settings for this repository. Does not use a review.",
+    inputSchema: { path: PATH_ARG },
   },
-  handle(async () => {
+  handle(async ({ path }) => {
     const token = getToken();
-    const settings = getSettings();
+    const root = await repoRoot(path);
+    const settings = describeSettings(getSettings(root), root);
     if (!token) return { signed_in: false, next_step: "Run /codzee:login to sign in.", settings };
     const me = await getUsage(token);
     return {
@@ -192,26 +216,42 @@ server.registerTool(
   "get_settings",
   {
     title: "Get Codzee settings",
-    description: "Read the plugin settings: autoReview (Claude may start a Codzee review by itself) and reviewOnFinish (review once when a task that changed code finishes). Both are off by default.",
-    inputSchema: {},
+    description:
+      "Read the plugin settings for this repository: autoReview (Claude may start a Codzee review by itself) and reviewOnFinish (review once when a task in which Claude changed code finishes). Both are off by default. set_for says whether each value comes from this repository, all repositories, or the default.",
+    inputSchema: { path: PATH_ARG },
   },
-  handle(async () => getSettings())
+  handle(async ({ path }) => {
+    const root = await repoRoot(path);
+    return describeSettings(getSettings(root), root);
+  })
 );
 
 server.registerTool(
   "update_settings",
   {
     title: "Change Codzee settings",
-    description: "Turn autoReview and/or reviewOnFinish on or off. Only call this when the user asks to change a setting.",
+    description:
+      "Turn autoReview and/or reviewOnFinish on or off, for this repository (default) or, with everywhere: true, for all repositories. A repository's own setting wins over the all-repositories one. Only call this when the user asks to change a setting.",
     inputSchema: {
       autoReview: z.boolean().optional(),
       reviewOnFinish: z.boolean().optional(),
+      everywhere: z.boolean().default(false).describe("true = all repositories; false = only this repository"),
+      path: PATH_ARG,
     },
   },
-  handle(async (patch) => ({
-    settings: updateSettings(patch),
-    note: "Each review uses one of the developer's monthly editor reviews (5 on Free, 20 on Team).",
-  }))
+  handle(async ({ autoReview, reviewOnFinish, everywhere = false, path }) => {
+    const root = everywhere ? null : await repoRoot(path);
+    if (!everywhere && !root) {
+      throw new ReviewError("This folder isn't inside a git repository. Use everywhere: true to change the setting for all repositories.");
+    }
+    const updated = updateSettings({ autoReview, reviewOnFinish }, root);
+    const here = await repoRoot(path);
+    return {
+      changed_for: everywhere ? "all repositories" : root,
+      settings: describeSettings(here ? getSettings(here) : updated, here),
+      note: "Each review uses one of the developer's monthly editor reviews (5 on Free, 20 on Team).",
+    };
+  })
 );
 
 // Reviews ----------------------------------------------------------------
@@ -231,10 +271,10 @@ server.registerTool(
     },
   },
   handle(async ({ path, scope = "all", trigger = "auto" }) => {
-    if (trigger === "auto" && !getSettings().autoReview) {
+    if (trigger === "auto" && !getSettings(await repoRoot(path)).autoReview) {
       throw new ReviewError(
         "Automatic Codzee reviews are off, to save the monthly review limit. Don't start a Codzee review now. " +
-          "Tell the user they can run /codzee:review, or turn automatic reviews on with /codzee:settings auto-review on."
+          "Tell the user they can run /codzee:review, or turn automatic reviews on for this repository with /codzee:settings auto-review on."
       );
     }
     const result = await runReview({ dir: path || process.cwd(), scope, maxWaitMs: TOOL_WAIT_MS });

@@ -13,11 +13,12 @@ What a review sends: the diff and the changed files. Files that look like they h
 are filtered out by the plugin and never sent, so an untracked `.env` is not a reason to hold off.
 The result lists any file it left out in `files_left_out_as_secrets`.
 
-1. Call the Codzee `get_settings` tool.
+1. Call the Codzee `get_settings` tool with `path` set to the current working directory
+   (settings can differ per repository).
 2. If `autoReview` is **off** (the default): do not call `review_changes`.
    Review the code yourself if that helps, and mention once that the user can run
-   `/codzee:review` for a Codzee review, or turn on automatic reviews with
-   `/codzee:settings auto-review on`.
+   `/codzee:review` for a Codzee review, or turn on automatic reviews for this repository
+   with `/codzee:settings auto-review on`.
 3. If `autoReview` is **on**:
    - Review at most **once per task**, after all the code changes are made. Never after each edit.
    - Call `review_changes` with `trigger: "auto"` and `path` set to the current working directory.

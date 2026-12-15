@@ -1,5 +1,5 @@
 {
-  "description": "Review on finish: one Codzee review when a task that changed code finishes. Does nothing unless turned on with /codzee:settings review-on-finish on.",
+  "description": "Review on finish: one Codzee review when a task in which Claude changed code finishes. Does nothing unless turned on with /codzee:settings review-on-finish on.",
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -12,13 +12,25 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/server/dist/hook.js\" tool",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/server/dist/hook.js\" stop",
-            "timeout": 600
+            "timeout": 180
           }
         ]
       }

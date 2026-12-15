@@ -9,7 +9,6 @@ import crypto from "node:crypto";
 export const HOME = process.env.CODZEE_HOME || path.join(os.homedir(), ".codzee", "claude-code");
 
 const TOKEN_RE = /^czed_[A-Za-z0-9_-]{40,60}$/;
-const DEFAULT_SETTINGS = { autoReview: false, reviewOnFinish: false };
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -55,22 +54,48 @@ export function clearToken() {
 }
 
 // Settings ----------------------------------------------------------------
+// Each option can be set for one repository or for all repositories.
+// A repository's own value wins; otherwise the all-repositories value; otherwise off.
 const settingsFile = () => path.join(HOME, "settings.json");
+const OPTIONS = ["autoReview", "reviewOnFinish"];
 
-export function getSettings() {
+function readSettings() {
   const s = readJSON(settingsFile(), {});
-  return {
-    autoReview: s.autoReview === true,
-    reviewOnFinish: s.reviewOnFinish === true,
-  };
+  const all = {};
+  for (const o of OPTIONS) if (typeof s[o] === "boolean") all[o] = s[o];
+  const repos = s.repos && typeof s.repos === "object" ? s.repos : {};
+  return { all, repos };
 }
 
-export function updateSettings(patch) {
-  const next = { ...DEFAULT_SETTINGS, ...getSettings() };
-  if (typeof patch.autoReview === "boolean") next.autoReview = patch.autoReview;
-  if (typeof patch.reviewOnFinish === "boolean") next.reviewOnFinish = patch.reviewOnFinish;
-  writeJSON(settingsFile(), next);
-  return next;
+/** Effective settings for a repository root (or for all repositories when root is null). */
+export function getSettings(root = null) {
+  const { all, repos } = readSettings();
+  const own = (root && repos[root]) || {};
+  const out = {};
+  const source = {};
+  for (const o of OPTIONS) {
+    if (typeof own[o] === "boolean") {
+      out[o] = own[o];
+      source[o] = "this repository";
+    } else if (typeof all[o] === "boolean") {
+      out[o] = all[o];
+      source[o] = "all repositories";
+    } else {
+      out[o] = false;
+      source[o] = "default";
+    }
+  }
+  return { ...out, source };
+}
+
+/** Change settings for one repository (root) or for all repositories (root null). */
+export function updateSettings(patch, root = null) {
+  const { all, repos } = readSettings();
+  const target = root ? { ...(repos[root] || {}) } : all;
+  for (const o of OPTIONS) if (typeof patch[o] === "boolean") target[o] = patch[o];
+  if (root) repos[root] = target;
+  writeJSON(settingsFile(), { ...all, repos });
+  return getSettings(root);
 }
 
 // Last review per repository ----------------------------------------------
@@ -84,14 +109,15 @@ export function saveLastReview(root, record) {
   writeJSON(reviewFile(root), { ...record, root, savedAt: new Date().toISOString() });
 }
 
-// Change snapshot at the start of each task (per Claude session) ----------
+// State of the current task, per Claude session ------------------------------
+// { root, fingerprint, head, edited, ranBash, at }
 const turnFile = (sessionId) =>
   path.join(HOME, "sessions", `${key(String(sessionId || "default"))}.json`);
 
-export function getTurnStart(sessionId) {
+export function getTurn(sessionId) {
   return readJSON(turnFile(sessionId), null);
 }
 
-export function saveTurnStart(sessionId, root, fingerprint) {
-  writeJSON(turnFile(sessionId), { root, fingerprint, at: Date.now() });
+export function saveTurn(sessionId, state) {
+  writeJSON(turnFile(sessionId), { ...state, at: Date.now() });
 }

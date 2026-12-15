@@ -336,7 +336,7 @@ export async function collectChanges(dir, scope) {
 }
 
 /**
- * A cheap fingerprint of the working tree (HEAD, tracked changes, untracked files).
+ * A cheap fingerprint of the working tree (HEAD, tracked changes, untracked files), plus HEAD itself.
  * Used only to tell whether a task changed anything; nothing is sent anywhere.
  */
 export async function fingerprint(dir) {
@@ -354,5 +354,6 @@ export async function fingerprint(dir) {
       h.update(st.size > MAX_BYTES ? `${st.size}:${st.mtimeMs}` : await fs.readFile(path.join(repo.root, p)));
     } catch {}
   }
-  return { root: repo.root, fingerprint: h.digest("hex") };
+  const headSha = head.code === 0 ? text(head).trim() : null;
+  return { root: repo.root, head: headSha, fingerprint: h.digest("hex") };
 }
