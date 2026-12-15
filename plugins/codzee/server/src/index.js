@@ -44,11 +44,13 @@ function handle(fn) {
 
 function openBrowser(url) {
   try {
+    // On Windows, never go through cmd: it treats the "&" in the URL as a command separator
+    // and would open a cut-off address. rundll32 hands the whole URL to the default browser.
     const [cmd, args] =
       process.platform === "darwin"
         ? ["open", [url]]
         : process.platform === "win32"
-          ? ["cmd", ["/c", "start", "", url]]
+          ? ["rundll32.exe", ["url.dll,FileProtocolHandler", url]]
           : ["xdg-open", [url]];
     const child = spawn(cmd, args, { stdio: "ignore", detached: true });
     child.on("error", () => {});
