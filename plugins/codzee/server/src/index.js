@@ -1,6 +1,7 @@
 // Codzee MCP server for Claude Code.
-// Signs in through the browser (one-time code -> personal editor token)
-// and runs editor reviews, which are limited per developer per month.
+// Signs in through the browser: device sign-in (confirm a short code on codzee.io; nothing
+// pasted back) where Codzee supports it, otherwise a one-time code pasted into Claude Code.
+// Runs editor reviews, which are limited per developer per month.
 import os from "node:os";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
@@ -8,9 +9,19 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { WEB_URL, SIGNIN_SCHEME, CLIENT_NAME, VERSION } from "./config.js";
-import { api, usageLine } from "./api.js";
+import { api, usageLine, DEVICE_UNSUPPORTED } from "./api.js";
 import { openRepo, SCOPES } from "./changes.js";
-import { getToken, setToken, clearToken, getSettings, updateSettings, getLastReview } from "./store.js";
+import {
+  getToken,
+  setToken,
+  clearToken,
+  getSettings,
+  updateSettings,
+  getLastReview,
+  getPendingSignIn,
+  savePendingSignIn,
+  clearPendingSignIn,
+} from "./store.js";
 import {
   runReview,
   waitForReview,
@@ -43,6 +54,8 @@ function handle(fn) {
 }
 
 function openBrowser(url) {
+  // CODZEE_OPEN_BROWSER=0: never open a browser (SSH sessions, headless machines, tests).
+  if (process.env.CODZEE_OPEN_BROWSER === "0") return false;
   try {
     // On Windows, never go through cmd: it treats the "&" in the URL as a command separator
     // and would open a cut-off address. rundll32 hands the whole URL to the default browser.
@@ -94,24 +107,121 @@ function reviewResult({ review, usageText, cached }) {
 const server = new McpServer({ name: "codzee", version: VERSION });
 
 // Sign-in ------------------------------------------------------------------
+const SIGN_IN_WAIT_MS = 4 * 60_000; // per wait_for_sign_in call; call again to keep waiting
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const deviceName = () => `${CLIENT_NAME} on ${os.hostname()}`.slice(0, 100);
+
+async function signedInResult(token) {
+  const me = await getUsage(token).catch(() => null);
+  return {
+    signed_in: true,
+    workspace: me?.workspace,
+    login: me?.login,
+    device_name: deviceName(),
+    reviews_left: usageLine(me),
+  };
+}
+
 server.registerTool(
   "sign_in",
   {
     title: "Start Codzee sign-in",
     description:
-      "Open the Codzee sign-in page in the browser. After signing in, the page shows a one-time code; ask the user to paste it, then call finish_sign_in with it.",
+      "Start signing in to Codzee and open the sign-in page in the browser. " +
+      "If the result's method is 'device': show the user the url and user_code, then call wait_for_sign_in right away (nothing is pasted back). " +
+      "If the method is 'code': ask the user to sign in, copy the one-time code the page shows and paste it here, then call finish_sign_in with it.",
     inputSchema: {},
   },
   handle(async () => {
+    const already = getToken() ? true : undefined;
+
+    // Device sign-in: the user confirms a short code on codzee.io.
+    const start = await api.deviceStart(deviceName());
+    if (start.ok) {
+      const d = start.value;
+      const url = d.verificationUriComplete || d.verificationUri;
+      savePendingSignIn({
+        deviceCode: d.deviceCode,
+        userCode: d.userCode,
+        url,
+        interval: d.interval,
+        expiresAt: Date.now() + d.expiresIn * 1000,
+      });
+      return {
+        method: "device",
+        url,
+        user_code: d.userCode,
+        browser_opened: openBrowser(url),
+        expires_in_minutes: Math.round(d.expiresIn / 60),
+        next_step: `Tell the user: open ${url}, check that the code shown there is ${d.userCode}, and click Connect. Then call wait_for_sign_in.`,
+        already_signed_in: already,
+      };
+    }
+    if (!DEVICE_UNSUPPORTED.has(start.status)) throw new ReviewError(start.message);
+
+    // This Codzee has no device sign-in yet: one-time code pasted into Claude Code.
+    clearPendingSignIn();
     const state = crypto.randomBytes(32).toString("base64url");
     const url = `${WEB_URL}/editor/connect?${new URLSearchParams({ state, scheme: SIGNIN_SCHEME })}`;
-    const opened = openBrowser(url);
     return {
+      method: "code",
       url,
-      browser_opened: opened,
+      browser_opened: openBrowser(url),
       next_step:
-        "Sign in on the Codzee page, choose the workspace, then copy the sign-in code it shows. The code works once, for 10 minutes. Paste it here.",
-      already_signed_in: getToken() ? true : undefined,
+        "Sign in on the Codzee page, choose the workspace and click Connect, then copy the sign-in code it shows. The code works once, for 10 minutes. Paste it here.",
+      already_signed_in: already,
+    };
+  })
+);
+
+server.registerTool(
+  "wait_for_sign_in",
+  {
+    title: "Wait for Codzee sign-in",
+    description:
+      "After sign_in returned method 'device': wait until the user clicks Connect on the Codzee page, then finish signing in. " +
+      "Waits up to 4 minutes per call; if the result's status is 'waiting', call it again.",
+    inputSchema: {},
+  },
+  handle(async () => {
+    const pending = getPendingSignIn();
+    if (!pending) throw new ReviewError("No sign-in is in progress, or it expired. Run /codzee:login to start again.");
+    let interval = pending.interval * 1000;
+    let retries = 0;
+    const until = Math.min(Date.now() + SIGN_IN_WAIT_MS, pending.expiresAt);
+    while (Date.now() < until) {
+      await sleep(interval);
+      const r = await api.deviceToken(pending.deviceCode);
+      if (r.state === "done") {
+        setToken(r.token);
+        clearPendingSignIn();
+        return await signedInResult(r.token);
+      }
+      if (r.state === "pending") continue;
+      if (r.state === "slow_down") {
+        interval += 5000;
+        continue;
+      }
+      if (r.state === "expired") {
+        clearPendingSignIn();
+        throw new ReviewError("The sign-in code expired before it was confirmed. Run /codzee:login to get a new one.");
+      }
+      if (r.state === "denied") {
+        clearPendingSignIn();
+        throw new ReviewError("The sign-in was cancelled on the Codzee page. Run /codzee:login to try again.");
+      }
+      if (r.state === "retry" && ++retries < 6) continue;
+      throw new ReviewError(r.message);
+    }
+    if (Date.now() >= pending.expiresAt) {
+      clearPendingSignIn();
+      throw new ReviewError("The sign-in code expired before it was confirmed. Run /codzee:login to get a new one.");
+    }
+    return {
+      status: "waiting",
+      url: pending.url,
+      user_code: pending.userCode,
+      next_step: "Still waiting for Connect on the Codzee page. Call wait_for_sign_in again.",
     };
   })
 );
@@ -120,24 +230,17 @@ server.registerTool(
   "finish_sign_in",
   {
     title: "Finish Codzee sign-in",
-    description: "Exchange the one-time sign-in code from the Codzee page for this computer's sign-in. The token is stored locally and never shown.",
+    description: "Only when sign_in returned method 'code': exchange the one-time sign-in code the user pasted for this computer's sign-in. The token is stored locally and never shown.",
     inputSchema: { code: z.string().min(1).describe("The sign-in code (or the full link) shown on the Codzee page") },
   },
   handle(async ({ code }) => {
     const parsed = parseCode(code);
     if (!parsed) throw new ReviewError("That doesn't look like a Codzee sign-in code. Copy it again from the Codzee page.");
-    const deviceName = `${CLIENT_NAME} on ${os.hostname()}`.slice(0, 100);
-    const res = await api.exchange(parsed, deviceName);
+    const res = await api.exchange(parsed, deviceName());
     if (!res.ok) throw new ReviewError(res.message);
     setToken(res.value.token);
-    const me = await getUsage(res.value.token).catch(() => null);
-    return {
-      signed_in: true,
-      workspace: me?.workspace,
-      login: me?.login,
-      device_name: deviceName,
-      reviews_left: usageLine(me),
-    };
+    clearPendingSignIn();
+    return await signedInResult(res.value.token);
   })
 );
 

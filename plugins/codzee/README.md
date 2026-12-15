@@ -12,8 +12,14 @@ In Claude Code:
 /plugin install codzee@codzee
 ```
 
-Then run `/codzee:login`. Your browser opens Codzee: sign in, choose the workspace, copy the
-sign-in code and paste it into Claude Code. The code works once, for 10 minutes. No API key needed.
+Then run `/codzee:login`. Your browser opens Codzee:
+
+- **Device sign-in** (when codzee.io supports it): check the code shown in Claude Code matches
+  the page and click **Connect**. Claude Code picks up the sign-in by itself; nothing to paste.
+- **Otherwise:** sign in, choose the workspace, click Connect, copy the sign-in code and paste it
+  into Claude Code. The code works once, for 10 minutes.
+
+No API key needed. What codzee.io needs for device sign-in: [docs/device-sign-in.md](https://github.com/HetGajera257/codzee-plugin/blob/main/docs/device-sign-in.md).
 
 ## Commands
 
@@ -69,6 +75,7 @@ Settings → Your account.
 | `CODZEE_API_URL` | `https://api.codzee.io` | API address |
 | `CODZEE_WEB_URL` | `https://www.codzee.io` | Sign-in page address |
 | `CODZEE_SIGNIN_SCHEME` | `claude-code` | Editor name sent to the sign-in page |
+| `CODZEE_OPEN_BROWSER` | on | `0` never opens a browser for sign-in (for SSH or headless machines) |
 | `CODZEE_HOME` | `~/.codzee/claude-code` | Where the token, settings and last reviews are kept |
 
 ## Requirements

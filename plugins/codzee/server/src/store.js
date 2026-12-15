@@ -121,3 +121,20 @@ export function getTurn(sessionId) {
 export function saveTurn(sessionId, state) {
   writeJSON(turnFile(sessionId), { ...state, at: Date.now() });
 }
+
+// Device sign-in in progress ---------------------------------------------------
+// { deviceCode, userCode, url, interval, expiresAt }. The device code is a secret: 0600 file.
+const pendingFile = () => path.join(HOME, "pending-sign-in.json");
+
+export function getPendingSignIn() {
+  const p = readJSON(pendingFile(), null);
+  return p && typeof p.deviceCode === "string" && p.expiresAt > Date.now() ? p : null;
+}
+
+export function savePendingSignIn(pending) {
+  writeJSON(pendingFile(), pending);
+}
+
+export function clearPendingSignIn() {
+  fs.rmSync(pendingFile(), { force: true });
+}

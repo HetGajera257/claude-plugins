@@ -21587,7 +21587,7 @@ var API_URL = safeOrigin(process.env.CODZEE_API_URL, DEFAULT_API);
 var WEB_URL = safeOrigin(process.env.CODZEE_WEB_URL, DEFAULT_WEB);
 var SIGNIN_SCHEME = /^[a-z][a-z0-9+.-]{0,40}$/.test(process.env.CODZEE_SIGNIN_SCHEME ?? "") ? process.env.CODZEE_SIGNIN_SCHEME : "claude-code";
 var CLIENT_NAME = "Claude Code";
-var VERSION = "1.0.2";
+var VERSION = "1.1.0";
 
 // src/api.js
 var NOT_SIGNED_IN = "Not signed in to Codzee. Run /codzee:login to sign in.";
@@ -21641,7 +21641,7 @@ async function call(path3, { method = "GET", body, token, messages } = {}, parse
   } catch {
     data = null;
   }
-  if (!res.ok) return { ok: false, status: res.status, message: errorMessage(res.status, data, messages) };
+  if (!res.ok) return { ok: false, status: res.status, message: errorMessage(res.status, data, messages), data };
   const value = parse3(data);
   return value === null ? { ok: false, status: res.status, message: UNEXPECTED } : { ok: true, value };
 }
@@ -21679,12 +21679,49 @@ function parseReview(d) {
     findings
   };
 }
+var TOKEN_RE = /^czed_[A-Za-z0-9_-]{40,60}$/;
+var pick2 = (d, ...keys) => {
+  for (const k of keys) if (d && typeof d === "object" && d[k] !== void 0) return d[k];
+  return void 0;
+};
+var clamp = (n, lo, hi) => Math.min(Math.max(n, lo), hi);
+function codzeePage(value) {
+  if (!isStr(value)) return null;
+  try {
+    const url = new URL(value);
+    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    const hosts = [new URL(WEB_URL).host, new URL(API_URL).host];
+    if (!(url.protocol === "https:" || local && url.protocol === "http:")) return null;
+    if (url.username || url.password || !hosts.includes(url.host)) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+function parseDeviceStart(d) {
+  const deviceCode = pick2(d, "deviceCode", "device_code");
+  const userCode = pick2(d, "userCode", "user_code");
+  const verificationUri = codzeePage(pick2(d, "verificationUri", "verification_uri"));
+  if (!isStr(deviceCode) || deviceCode.length < 20 || deviceCode.length > 512) return null;
+  if (!isStr(userCode) || !/^[A-Za-z0-9-]{4,24}$/.test(userCode) || !verificationUri) return null;
+  const interval = pick2(d, "interval");
+  const expiresIn = pick2(d, "expiresIn", "expires_in");
+  return {
+    deviceCode,
+    userCode,
+    verificationUri,
+    verificationUriComplete: codzeePage(pick2(d, "verificationUriComplete", "verification_uri_complete")),
+    interval: isNum(interval) ? clamp(interval, 2, 60) : 5,
+    expiresIn: isNum(expiresIn) ? clamp(expiresIn, 60, 1800) : 600
+  };
+}
+var DEVICE_UNSUPPORTED = /* @__PURE__ */ new Set([404, 405, 501]);
 var api = {
-  exchange: (code, deviceName) => call(
+  exchange: (code, deviceName2) => call(
     "/api/editor/exchange",
     {
       method: "POST",
-      body: { code, deviceName },
+      body: { code, deviceName: deviceName2 },
       messages: {
         400: { text: CODE_EXPIRED, unless: ABOUT_THE_CODE },
         404: { text: CODE_EXPIRED, unless: ABOUT_THE_CODE },
@@ -21700,7 +21737,30 @@ var api = {
     { method: "POST", body: input, token },
     (d) => isStr(d?.id) && d.id !== "" ? { id: d.id } : null
   ),
-  getReview: (token, id) => call(`/api/editor/reviews/${encodeURIComponent(id)}`, { token }, parseReview)
+  getReview: (token, id) => call(`/api/editor/reviews/${encodeURIComponent(id)}`, { token }, parseReview),
+  deviceStart: (deviceName2) => call(
+    "/api/editor/device/start",
+    { method: "POST", body: { deviceName: deviceName2, client: "claude-code" } },
+    parseDeviceStart
+  ),
+  // Returns { state: "done", token } | "pending" | "slow_down" | "expired" | "denied" | "retry" | "error".
+  async deviceToken(deviceCode) {
+    const r = await call(
+      "/api/editor/device/token",
+      { method: "POST", body: { deviceCode } },
+      (d2) => d2 && typeof d2 === "object" ? d2 : null
+    );
+    const d = r.ok ? r.value : r.data;
+    const token = pick2(d, "token", "access_token");
+    if (r.ok && isStr(token) && TOKEN_RE.test(token)) return { state: "done", token };
+    const err = pick2(d, "error", "status");
+    if (err === "authorization_pending" || err === "pending") return { state: "pending" };
+    if (err === "slow_down") return { state: "slow_down" };
+    if (err === "expired_token" || err === "expired") return { state: "expired" };
+    if (err === "access_denied" || err === "denied") return { state: "denied" };
+    if (r.status === 0 || r.status === 429 || r.status >= 500) return { state: "retry", message: r.message };
+    return { state: "error", message: r.ok ? UNEXPECTED : r.message };
+  }
 };
 var MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 function usageLine(me) {
@@ -22014,7 +22074,7 @@ import os from "node:os";
 import path2 from "node:path";
 import crypto from "node:crypto";
 var HOME = process.env.CODZEE_HOME || path2.join(os.homedir(), ".codzee", "claude-code");
-var TOKEN_RE = /^czed_[A-Za-z0-9_-]{40,60}$/;
+var TOKEN_RE2 = /^czed_[A-Za-z0-9_-]{40,60}$/;
 function ensureDir(dir) {
   fs2.mkdirSync(dir, { recursive: true, mode: 448 });
 }
@@ -22037,13 +22097,13 @@ var tokenFile = () => path2.join(HOME, "token");
 function getToken() {
   try {
     const t = fs2.readFileSync(tokenFile(), "utf8").trim();
-    return TOKEN_RE.test(t) ? t : null;
+    return TOKEN_RE2.test(t) ? t : null;
   } catch {
     return null;
   }
 }
 function setToken(token) {
-  if (!TOKEN_RE.test(token)) throw new Error("Codzee sent a sign-in token in an unexpected format.");
+  if (!TOKEN_RE2.test(token)) throw new Error("Codzee sent a sign-in token in an unexpected format.");
   writeFile(tokenFile(), token);
 }
 function clearToken() {
@@ -22091,6 +22151,17 @@ function getLastReview(root) {
 }
 function saveLastReview(root, record3) {
   writeJSON(reviewFile(root), { ...record3, root, savedAt: (/* @__PURE__ */ new Date()).toISOString() });
+}
+var pendingFile = () => path2.join(HOME, "pending-sign-in.json");
+function getPendingSignIn() {
+  const p = readJSON(pendingFile(), null);
+  return p && typeof p.deviceCode === "string" && p.expiresAt > Date.now() ? p : null;
+}
+function savePendingSignIn(pending) {
+  writeJSON(pendingFile(), pending);
+}
+function clearPendingSignIn() {
+  fs2.rmSync(pendingFile(), { force: true });
 }
 
 // src/review.js
@@ -22204,6 +22275,7 @@ function handle(fn) {
   };
 }
 function openBrowser(url) {
+  if (process.env.CODZEE_OPEN_BROWSER === "0") return false;
   try {
     const [cmd, args] = process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["rundll32.exe", ["url.dll,FileProtocolHandler", url]] : ["xdg-open", [url]];
     const child = spawn(cmd, args, { stdio: "ignore", detached: true });
@@ -22239,22 +22311,108 @@ function reviewResult({ review, usageText, cached: cached2 }) {
   };
 }
 var server = new McpServer({ name: "codzee", version: VERSION });
+var SIGN_IN_WAIT_MS = 4 * 6e4;
+var sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
+var deviceName = () => `${CLIENT_NAME} on ${os2.hostname()}`.slice(0, 100);
+async function signedInResult(token) {
+  const me = await getUsage(token).catch(() => null);
+  return {
+    signed_in: true,
+    workspace: me?.workspace,
+    login: me?.login,
+    device_name: deviceName(),
+    reviews_left: usageLine(me)
+  };
+}
 server.registerTool(
   "sign_in",
   {
     title: "Start Codzee sign-in",
-    description: "Open the Codzee sign-in page in the browser. After signing in, the page shows a one-time code; ask the user to paste it, then call finish_sign_in with it.",
+    description: "Start signing in to Codzee and open the sign-in page in the browser. If the result's method is 'device': show the user the url and user_code, then call wait_for_sign_in right away (nothing is pasted back). If the method is 'code': ask the user to sign in, copy the one-time code the page shows and paste it here, then call finish_sign_in with it.",
     inputSchema: {}
   },
   handle(async () => {
+    const already = getToken() ? true : void 0;
+    const start = await api.deviceStart(deviceName());
+    if (start.ok) {
+      const d = start.value;
+      const url2 = d.verificationUriComplete || d.verificationUri;
+      savePendingSignIn({
+        deviceCode: d.deviceCode,
+        userCode: d.userCode,
+        url: url2,
+        interval: d.interval,
+        expiresAt: Date.now() + d.expiresIn * 1e3
+      });
+      return {
+        method: "device",
+        url: url2,
+        user_code: d.userCode,
+        browser_opened: openBrowser(url2),
+        expires_in_minutes: Math.round(d.expiresIn / 60),
+        next_step: `Tell the user: open ${url2}, check that the code shown there is ${d.userCode}, and click Connect. Then call wait_for_sign_in.`,
+        already_signed_in: already
+      };
+    }
+    if (!DEVICE_UNSUPPORTED.has(start.status)) throw new ReviewError(start.message);
+    clearPendingSignIn();
     const state = crypto3.randomBytes(32).toString("base64url");
     const url = `${WEB_URL}/editor/connect?${new URLSearchParams({ state, scheme: SIGNIN_SCHEME })}`;
-    const opened = openBrowser(url);
     return {
+      method: "code",
       url,
-      browser_opened: opened,
-      next_step: "Sign in on the Codzee page, choose the workspace, then copy the sign-in code it shows. The code works once, for 10 minutes. Paste it here.",
-      already_signed_in: getToken() ? true : void 0
+      browser_opened: openBrowser(url),
+      next_step: "Sign in on the Codzee page, choose the workspace and click Connect, then copy the sign-in code it shows. The code works once, for 10 minutes. Paste it here.",
+      already_signed_in: already
+    };
+  })
+);
+server.registerTool(
+  "wait_for_sign_in",
+  {
+    title: "Wait for Codzee sign-in",
+    description: "After sign_in returned method 'device': wait until the user clicks Connect on the Codzee page, then finish signing in. Waits up to 4 minutes per call; if the result's status is 'waiting', call it again.",
+    inputSchema: {}
+  },
+  handle(async () => {
+    const pending = getPendingSignIn();
+    if (!pending) throw new ReviewError("No sign-in is in progress, or it expired. Run /codzee:login to start again.");
+    let interval = pending.interval * 1e3;
+    let retries = 0;
+    const until = Math.min(Date.now() + SIGN_IN_WAIT_MS, pending.expiresAt);
+    while (Date.now() < until) {
+      await sleep2(interval);
+      const r = await api.deviceToken(pending.deviceCode);
+      if (r.state === "done") {
+        setToken(r.token);
+        clearPendingSignIn();
+        return await signedInResult(r.token);
+      }
+      if (r.state === "pending") continue;
+      if (r.state === "slow_down") {
+        interval += 5e3;
+        continue;
+      }
+      if (r.state === "expired") {
+        clearPendingSignIn();
+        throw new ReviewError("The sign-in code expired before it was confirmed. Run /codzee:login to get a new one.");
+      }
+      if (r.state === "denied") {
+        clearPendingSignIn();
+        throw new ReviewError("The sign-in was cancelled on the Codzee page. Run /codzee:login to try again.");
+      }
+      if (r.state === "retry" && ++retries < 6) continue;
+      throw new ReviewError(r.message);
+    }
+    if (Date.now() >= pending.expiresAt) {
+      clearPendingSignIn();
+      throw new ReviewError("The sign-in code expired before it was confirmed. Run /codzee:login to get a new one.");
+    }
+    return {
+      status: "waiting",
+      url: pending.url,
+      user_code: pending.userCode,
+      next_step: "Still waiting for Connect on the Codzee page. Call wait_for_sign_in again."
     };
   })
 );
@@ -22262,24 +22420,17 @@ server.registerTool(
   "finish_sign_in",
   {
     title: "Finish Codzee sign-in",
-    description: "Exchange the one-time sign-in code from the Codzee page for this computer's sign-in. The token is stored locally and never shown.",
+    description: "Only when sign_in returned method 'code': exchange the one-time sign-in code the user pasted for this computer's sign-in. The token is stored locally and never shown.",
     inputSchema: { code: external_exports.string().min(1).describe("The sign-in code (or the full link) shown on the Codzee page") }
   },
   handle(async ({ code }) => {
     const parsed = parseCode(code);
     if (!parsed) throw new ReviewError("That doesn't look like a Codzee sign-in code. Copy it again from the Codzee page.");
-    const deviceName = `${CLIENT_NAME} on ${os2.hostname()}`.slice(0, 100);
-    const res = await api.exchange(parsed, deviceName);
+    const res = await api.exchange(parsed, deviceName());
     if (!res.ok) throw new ReviewError(res.message);
     setToken(res.value.token);
-    const me = await getUsage(res.value.token).catch(() => null);
-    return {
-      signed_in: true,
-      workspace: me?.workspace,
-      login: me?.login,
-      device_name: deviceName,
-      reviews_left: usageLine(me)
-    };
+    clearPendingSignIn();
+    return await signedInResult(res.value.token);
   })
 );
 server.registerTool(

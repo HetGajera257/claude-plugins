@@ -419,7 +419,7 @@ function safeOrigin(value, fallback) {
 var API_URL = safeOrigin(process.env.CODZEE_API_URL, DEFAULT_API);
 var WEB_URL = safeOrigin(process.env.CODZEE_WEB_URL, DEFAULT_WEB);
 var SIGNIN_SCHEME = /^[a-z][a-z0-9+.-]{0,40}$/.test(process.env.CODZEE_SIGNIN_SCHEME ?? "") ? process.env.CODZEE_SIGNIN_SCHEME : "claude-code";
-var VERSION = "1.0.2";
+var VERSION = "1.1.0";
 
 // src/api.js
 var NOT_SIGNED_IN = "Not signed in to Codzee. Run /codzee:login to sign in.";
@@ -473,7 +473,7 @@ async function call(path3, { method = "GET", body, token, messages } = {}, parse
   } catch {
     data = null;
   }
-  if (!res.ok) return { ok: false, status: res.status, message: errorMessage(res.status, data, messages) };
+  if (!res.ok) return { ok: false, status: res.status, message: errorMessage(res.status, data, messages), data };
   const value = parse(data);
   return value === null ? { ok: false, status: res.status, message: UNEXPECTED } : { ok: true, value };
 }
@@ -511,6 +511,42 @@ function parseReview(d) {
     findings
   };
 }
+var TOKEN_RE2 = /^czed_[A-Za-z0-9_-]{40,60}$/;
+var pick = (d, ...keys) => {
+  for (const k of keys) if (d && typeof d === "object" && d[k] !== void 0) return d[k];
+  return void 0;
+};
+var clamp = (n, lo, hi) => Math.min(Math.max(n, lo), hi);
+function codzeePage(value) {
+  if (!isStr(value)) return null;
+  try {
+    const url = new URL(value);
+    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    const hosts = [new URL(WEB_URL).host, new URL(API_URL).host];
+    if (!(url.protocol === "https:" || local && url.protocol === "http:")) return null;
+    if (url.username || url.password || !hosts.includes(url.host)) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+function parseDeviceStart(d) {
+  const deviceCode = pick(d, "deviceCode", "device_code");
+  const userCode = pick(d, "userCode", "user_code");
+  const verificationUri = codzeePage(pick(d, "verificationUri", "verification_uri"));
+  if (!isStr(deviceCode) || deviceCode.length < 20 || deviceCode.length > 512) return null;
+  if (!isStr(userCode) || !/^[A-Za-z0-9-]{4,24}$/.test(userCode) || !verificationUri) return null;
+  const interval = pick(d, "interval");
+  const expiresIn = pick(d, "expiresIn", "expires_in");
+  return {
+    deviceCode,
+    userCode,
+    verificationUri,
+    verificationUriComplete: codzeePage(pick(d, "verificationUriComplete", "verification_uri_complete")),
+    interval: isNum(interval) ? clamp(interval, 2, 60) : 5,
+    expiresIn: isNum(expiresIn) ? clamp(expiresIn, 60, 1800) : 600
+  };
+}
 var api = {
   exchange: (code, deviceName) => call(
     "/api/editor/exchange",
@@ -532,7 +568,30 @@ var api = {
     { method: "POST", body: input, token },
     (d) => isStr(d?.id) && d.id !== "" ? { id: d.id } : null
   ),
-  getReview: (token, id) => call(`/api/editor/reviews/${encodeURIComponent(id)}`, { token }, parseReview)
+  getReview: (token, id) => call(`/api/editor/reviews/${encodeURIComponent(id)}`, { token }, parseReview),
+  deviceStart: (deviceName) => call(
+    "/api/editor/device/start",
+    { method: "POST", body: { deviceName, client: "claude-code" } },
+    parseDeviceStart
+  ),
+  // Returns { state: "done", token } | "pending" | "slow_down" | "expired" | "denied" | "retry" | "error".
+  async deviceToken(deviceCode) {
+    const r = await call(
+      "/api/editor/device/token",
+      { method: "POST", body: { deviceCode } },
+      (d2) => d2 && typeof d2 === "object" ? d2 : null
+    );
+    const d = r.ok ? r.value : r.data;
+    const token = pick(d, "token", "access_token");
+    if (r.ok && isStr(token) && TOKEN_RE2.test(token)) return { state: "done", token };
+    const err = pick(d, "error", "status");
+    if (err === "authorization_pending" || err === "pending") return { state: "pending" };
+    if (err === "slow_down") return { state: "slow_down" };
+    if (err === "expired_token" || err === "expired") return { state: "expired" };
+    if (err === "access_denied" || err === "denied") return { state: "denied" };
+    if (r.status === 0 || r.status === 429 || r.status >= 500) return { state: "retry", message: r.message };
+    return { state: "error", message: r.ok ? UNEXPECTED : r.message };
+  }
 };
 var MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 function usageLine(me) {

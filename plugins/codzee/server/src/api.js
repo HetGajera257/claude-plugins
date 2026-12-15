@@ -1,5 +1,5 @@
 // Client for the Codzee editor API (/api/editor/*), used by Claude Code.
-import { API_URL, VERSION } from "./config.js";
+import { API_URL, WEB_URL, VERSION } from "./config.js";
 
 export const NOT_SIGNED_IN = "Not signed in to Codzee. Run /codzee:login to sign in.";
 const UNREACHABLE = "Could not reach Codzee. Check your connection and try again.";
@@ -67,7 +67,7 @@ async function call(path, { method = "GET", body, token, messages } = {}, parse)
   } catch {
     data = null;
   }
-  if (!res.ok) return { ok: false, status: res.status, message: errorMessage(res.status, data, messages) };
+  if (!res.ok) return { ok: false, status: res.status, message: errorMessage(res.status, data, messages), data };
   const value = parse(data);
   return value === null ? { ok: false, status: res.status, message: UNEXPECTED } : { ok: true, value };
 }
@@ -109,6 +109,52 @@ function parseReview(d) {
   };
 }
 
+// Device sign-in -------------------------------------------------------------
+// The user confirms a short code on codzee.io; the plugin polls until it gets a token.
+// Field names are accepted in camelCase or in the OAuth device-flow (RFC 8628) spelling.
+const TOKEN_RE = /^czed_[A-Za-z0-9_-]{40,60}$/;
+const pick = (d, ...keys) => {
+  for (const k of keys) if (d && typeof d === "object" && d[k] !== undefined) return d[k];
+  return undefined;
+};
+const clamp = (n, lo, hi) => Math.min(Math.max(n, lo), hi);
+
+// Only open pages on Codzee's own hosts.
+function codzeePage(value) {
+  if (!isStr(value)) return null;
+  try {
+    const url = new URL(value);
+    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    const hosts = [new URL(WEB_URL).host, new URL(API_URL).host];
+    if (!(url.protocol === "https:" || (local && url.protocol === "http:"))) return null;
+    if (url.username || url.password || !hosts.includes(url.host)) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+function parseDeviceStart(d) {
+  const deviceCode = pick(d, "deviceCode", "device_code");
+  const userCode = pick(d, "userCode", "user_code");
+  const verificationUri = codzeePage(pick(d, "verificationUri", "verification_uri"));
+  if (!isStr(deviceCode) || deviceCode.length < 20 || deviceCode.length > 512) return null;
+  if (!isStr(userCode) || !/^[A-Za-z0-9-]{4,24}$/.test(userCode) || !verificationUri) return null;
+  const interval = pick(d, "interval");
+  const expiresIn = pick(d, "expiresIn", "expires_in");
+  return {
+    deviceCode,
+    userCode,
+    verificationUri,
+    verificationUriComplete: codzeePage(pick(d, "verificationUriComplete", "verification_uri_complete")),
+    interval: isNum(interval) ? clamp(interval, 2, 60) : 5,
+    expiresIn: isNum(expiresIn) ? clamp(expiresIn, 60, 1800) : 600,
+  };
+}
+
+// Statuses that mean "this Codzee doesn't have device sign-in yet".
+export const DEVICE_UNSUPPORTED = new Set([404, 405, 501]);
+
 export const api = {
   exchange: (code, deviceName) =>
     call(
@@ -132,6 +178,30 @@ export const api = {
       isStr(d?.id) && d.id !== "" ? { id: d.id } : null
     ),
   getReview: (token, id) => call(`/api/editor/reviews/${encodeURIComponent(id)}`, { token }, parseReview),
+
+  deviceStart: (deviceName) =>
+    call(
+      "/api/editor/device/start",
+      { method: "POST", body: { deviceName, client: "claude-code" } },
+      parseDeviceStart
+    ),
+
+  // Returns { state: "done", token } | "pending" | "slow_down" | "expired" | "denied" | "retry" | "error".
+  async deviceToken(deviceCode) {
+    const r = await call("/api/editor/device/token", { method: "POST", body: { deviceCode } }, (d) =>
+      d && typeof d === "object" ? d : null
+    );
+    const d = r.ok ? r.value : r.data;
+    const token = pick(d, "token", "access_token");
+    if (r.ok && isStr(token) && TOKEN_RE.test(token)) return { state: "done", token };
+    const err = pick(d, "error", "status");
+    if (err === "authorization_pending" || err === "pending") return { state: "pending" };
+    if (err === "slow_down") return { state: "slow_down" };
+    if (err === "expired_token" || err === "expired") return { state: "expired" };
+    if (err === "access_denied" || err === "denied") return { state: "denied" };
+    if (r.status === 0 || r.status === 429 || r.status >= 500) return { state: "retry", message: r.message };
+    return { state: "error", message: r.ok ? UNEXPECTED : r.message };
+  },
 };
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
