@@ -1,0 +1,22 @@
+---
+name: codzee-review
+description: Use when the user asks to review code, check their changes, find bugs or security issues, or asks whether changes are ready to push or merge, and Codzee is set up. Decides whether a Codzee review may be started, since editor reviews are limited per developer per month.
+---
+
+# Codzee code review
+
+Codzee editor reviews are limited: 5 a month on Free, 20 a month per developer on Team.
+Never spend one without a reason.
+
+1. Call the Codzee `get_settings` tool.
+2. If `autoReview` is **off** (the default): do not call `review_changes`.
+   Review the code yourself if that helps, and mention once that the user can run
+   `/codzee:review` for a Codzee review, or turn on automatic reviews with
+   `/codzee:settings auto-review on`.
+3. If `autoReview` is **on**:
+   - Review at most **once per task**, after all the code changes are made. Never after each edit.
+   - Call `review_changes` with `trigger: "auto"` and `path` set to the current working directory.
+   - Check findings against the code before reporting them; show severity, `file:line` and the fix.
+   - Always end with the `reviews_left` line.
+   - Don't fix anything unless the user asks.
+4. To look at a review that already exists, use `get_review` (it never uses a review).
