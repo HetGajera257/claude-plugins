@@ -220,7 +220,8 @@ server.registerTool(
     description:
       "Send the local git changes to Codzee for review. USES ONE of the developer's limited monthly editor reviews (unless the same changes were already reviewed). " +
       "Set trigger to 'user' only when the user explicitly asked for a Codzee review (for example ran /codzee:review); otherwise use 'auto', which is refused unless the user turned autoReview on. " +
-      "Review at most once per task, after all changes are made, never after each edit.",
+      "Review at most once per task, after all changes are made, never after each edit. " +
+      "Files that look like they hold secrets (.env, *.pem, *.key, id_rsa, .npmrc, credentials.json, ...), binaries and symlinks are never sent; the result lists them in files_left_out_as_secrets.",
     inputSchema: {
       path: z.string().optional().describe("Absolute path inside the repository; defaults to the current working directory"),
       scope: z.enum(SCOPES).default("all").describe("all = everything since the branch left the default branch; committed = commits on the branch; uncommitted = staged, unstaged and new files"),

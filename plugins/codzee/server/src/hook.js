@@ -75,28 +75,25 @@ async function main() {
 
   const findings = sortFindings(review.findings);
   const c = countBySeverity(findings);
-  const serious = c.critical + c.major;
-  const countText = `${c.critical} critical, ${c.major} major, ${c.minor} minor`;
+  const reviewsLeft = usageText ? `\n${usageText}.` : "";
 
-  if (serious === 0) {
-    await say({
-      systemMessage: findings.length
-        ? `Codzee reviewed this task's changes: ${countText}. Run /codzee:fix ${review.id} minor to fix them${left}.`
-        : `Codzee reviewed this task's changes: no issues found${left}.`,
-    });
+  if (findings.length === 0) {
+    await say({ systemMessage: `Codzee reviewed this task's changes: no issues found.${reviewsLeft}` });
     return;
   }
 
+  // Shown to the user only. Claude is not made to continue: the user decides
+  // whether to fix, and /codzee:fix reads this review without using another one.
   const listed = findings.slice(0, MAX_LISTED).map(findingLine).join("\n");
   const more = findings.length > MAX_LISTED ? `\n…and ${findings.length - MAX_LISTED} more.` : "";
-  say({
-    decision: "block",
-    reason:
-      `Codzee reviewed the changes from this task (review ${review.id}) and found ${countText}:\n${listed}${more}\n\n` +
-      `Show these findings to the user, most severe first, with a one-line explanation each. ` +
-      `Do not change any code yet: ask whether to fix them (they can run /codzee:fix ${review.id}). ` +
-      `Mention: ${usageText ?? "the number of reviews left is unknown"}. Do not start another Codzee review.`,
-    systemMessage: `Codzee: ${countText}${left}`,
+  const fixHint =
+    c.critical + c.major > 0
+      ? `Run /codzee:fix ${review.id} to fix the critical and major ones.`
+      : `Run /codzee:fix ${review.id} minor to fix them.`;
+  await say({
+    systemMessage:
+      `Codzee reviewed this task's changes (review ${review.id}): ` +
+      `${c.critical} critical, ${c.major} major, ${c.minor} minor\n${listed}${more}\n${fixHint}${reviewsLeft}`,
   });
 }
 

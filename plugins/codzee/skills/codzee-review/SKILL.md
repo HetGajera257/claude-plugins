@@ -8,6 +8,11 @@ description: Use when the user asks to review code, check their changes, find bu
 Codzee editor reviews are limited: 5 a month on Free, 20 a month per developer on Team.
 Never spend one without a reason.
 
+What a review sends: the diff and the changed files. Files that look like they hold secrets
+(`.env`, `*.pem`, `*.key`, `id_rsa`, `.npmrc`, `credentials.json`, …), binary files and symlinks
+are filtered out by the plugin and never sent, so an untracked `.env` is not a reason to hold off.
+The result lists any file it left out in `files_left_out_as_secrets`.
+
 1. Call the Codzee `get_settings` tool.
 2. If `autoReview` is **off** (the default): do not call `review_changes`.
    Review the code yourself if that helps, and mention once that the user can run
