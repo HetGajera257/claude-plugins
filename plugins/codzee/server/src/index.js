@@ -122,6 +122,10 @@ async function signedInResult(token) {
   };
 }
 
+// Someone could start a sign-in and send another person the link with their code: if that person
+// clicked Connect, the sender's Claude Code would be signed in to their workspace.
+const SHARE_WARNING = "Never share this code or link with anyone. Codzee will never send you one.";
+
 server.registerTool(
   "sign_in",
   {
@@ -153,7 +157,8 @@ server.registerTool(
         user_code: d.userCode,
         browser_opened: openBrowser(url),
         expires_in_minutes: Math.round(d.expiresIn / 60),
-        next_step: `Tell the user: open ${url}, check that the code shown there is ${d.userCode}, and click Connect. Then call wait_for_sign_in.`,
+        warning: SHARE_WARNING,
+        next_step: `Tell the user: open ${url}, check that the code shown there is ${d.userCode}, and click Connect. Also tell them: ${SHARE_WARNING} Then call wait_for_sign_in.`,
         already_signed_in: already,
       };
     }

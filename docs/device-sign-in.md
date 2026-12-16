@@ -44,7 +44,8 @@ Response `200`:
 
 - Requires sign-in (redirect to `/login?callbackUrl=/activate?code=…` and back).
 - Pre-fills the code from `?code=`; otherwise a box to type it.
-- Shows: **Connect Claude Code**, the code, the **workspace** (with the existing "switch it in the dashboard first" hint), and the **computer name** from `deviceName`.
+- Shows: **Connect Claude Code**, the code, the **workspace** (with the existing "switch it in the dashboard first" hint), the **computer name** from `deviceName`, and **when the sign-in was started** ("Started: 3 minutes ago").
+- Above Connect, in bold: "Only connect if you just ran /codzee:login yourself. Codzee will never send you this link." Someone could start a sign-in and send another person the link with their code; if that person clicked Connect, the sender's Claude Code would be signed in to their workspace.
 - Buttons: **Connect** and **Cancel**.
 - After Connect: "Claude Code is connected. You can close this tab." No redirect, and no editor is opened.
 - After Cancel: "Sign-in cancelled."

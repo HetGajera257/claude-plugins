@@ -28,4 +28,4 @@ export const SIGNIN_SCHEME = /^[a-z][a-z0-9+.-]{0,40}$/.test(process.env.CODZEE_
   : "claude-code";
 
 export const CLIENT_NAME = "Claude Code";
-export const VERSION = "1.1.0";
+export const VERSION = "1.1.1";

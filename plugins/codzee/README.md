@@ -16,6 +16,7 @@ Then run `/codzee:login`. Your browser opens Codzee:
 
 - **Device sign-in** (when codzee.io supports it): check the code shown in Claude Code matches
   the page and click **Connect**. Claude Code picks up the sign-in by itself; nothing to paste.
+  Never share the code or link: Codzee will never send you one.
 - **Otherwise:** sign in, choose the workspace, click Connect, copy the sign-in code and paste it
   into Claude Code. The code works once, for 10 minutes.
 
