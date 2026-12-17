@@ -8,7 +8,7 @@ the browser, then review before you push.
 In Claude Code:
 
 ```
-/plugin marketplace add HetGajera257/codzee-plugin
+/plugin marketplace add codzee-io/claude-plugins
 /plugin install codzee@codzee
 ```
 
@@ -20,7 +20,7 @@ Then run `/codzee:login`. Your browser opens Codzee:
 - **Otherwise:** sign in, choose the workspace, click Connect, copy the sign-in code and paste it
   into Claude Code. The code works once, for 10 minutes.
 
-No API key needed. What codzee.io needs for device sign-in: [docs/device-sign-in.md](https://github.com/HetGajera257/codzee-plugin/blob/main/docs/device-sign-in.md).
+No API key needed. What codzee.io needs for device sign-in: [docs/device-sign-in.md](https://github.com/codzee-io/claude-plugins/blob/main/docs/device-sign-in.md).
 
 ## Commands
 

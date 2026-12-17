@@ -1,13 +1,13 @@
 {
   "name": "codzee",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "description": "AI code review with Codzee.io inside Claude Code",
   "author": {
     "name": "Codzee",
     "url": "https://codzee.io"
   },
   "homepage": "https://codzee.io",
-  "repository": "https://github.com/HetGajera257/codzee-plugin",
+  "repository": "https://github.com/codzee-io/claude-plugins",
   "license": "MIT",
   "keywords": [
     "code-review",
