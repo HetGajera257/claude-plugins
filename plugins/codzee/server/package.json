@@ -1,6 +1,6 @@
 {
   "name": "codzee-mcp",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "private": true,
   "type": "module",
   "description": "MCP server that connects Claude Code to the Codzee.io API",

@@ -357,7 +357,7 @@ server.registerTool(
     return {
       changed_for: everywhere ? "all repositories" : root,
       settings: describeSettings(here ? getSettings(here) : updated, here),
-      note: "Each review uses one of the developer's monthly editor reviews (5 on Free, 20 on Team).",
+      note: "Each review uses one of the developer's monthly editor reviews (the limit comes from the account; status shows it).",
     };
   })
 );

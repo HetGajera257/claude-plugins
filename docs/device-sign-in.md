@@ -75,7 +75,7 @@ A `message` field may be added for people; the plugin reads `error`.
 - Both codes expire together (10 minutes) and work once.
 - Rate-limit `/activate` code entry per account and per IP, and `device/start` per IP.
 - The token is an ordinary editor token: it counts toward the same monthly editor reviews
-  (5 on Free, 20 on Team) and appears in the list of signed-in editors as the `deviceName`.
+  (the account's monthly limit) and appears in the list of signed-in editors as the `deviceName`.
   Rename that list from "VS Code" to "Editors".
 
 ## How to check it

@@ -38,7 +38,8 @@ Every review result ends with how many reviews are left, for example
 
 ## Limits
 
-Editor reviews are counted per developer per calendar month: **5 on Free, 20 on Team**.
+Editor reviews are counted per developer per calendar month. Your monthly limit comes from your
+Codzee account; `/codzee:status` shows it, for example *"20 of 20 editor reviews left this month"*.
 The plugin saves them:
 
 - Changes that were already reviewed are never sent again: you get the earlier result, free.

@@ -24,4 +24,4 @@ settings, and explain in one line each:
   review takes more than about 2 minutes, you get its ID to check later with `/codzee:fix`.
 
 Both are off by default, because each review uses one of your monthly editor reviews
-(5 a month on Free, 20 on Team). Then call `status` and show the `reviews_left` line.
+(the limit comes from the account). Then call `status` and show the `reviews_left` line.

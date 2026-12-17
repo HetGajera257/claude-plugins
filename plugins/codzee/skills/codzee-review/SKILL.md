@@ -5,7 +5,7 @@ description: Use when the user asks to review code, check their changes, find bu
 
 # Codzee code review
 
-Codzee editor reviews are limited: 5 a month on Free, 20 a month per developer on Team.
+Codzee editor reviews are limited per developer per month (the `status` tool shows the account's limit).
 Never spend one without a reason.
 
 What a review sends: the diff and the changed files. Files that look like they hold secrets
